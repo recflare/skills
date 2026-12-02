@@ -129,7 +129,12 @@ body was tolerated and the client got `null`. 2026 sends it through
 helper with `false` (`0x94D42C6`, `0x94E63B6`).
 
 ➡️ **Always return a body on all three Get* routes.** For "no rank", return
-`{"PlayerId":<id>,"Score":0,"Rank":0}`, not `null` and not an empty body.
+`{"PlayerId":<id>,"Score":0,"Rank":99999}`, not `null` and not an empty body.
+
+⚠️ **`Rank` semantics (server-tested & fixed, 2026-12-02):** `Rank` is **0-based** (top player = `0`),
+and the **unranked sentinel is `99999`** — NOT `0`, which is a legitimate first place. An earlier
+version of this note said to return `Rank:0` for "no rank"; that was wrong and would have shown an
+unranked player as rank 1. For the window routes (`GetRanks`), **`RankStart`/`RankEnd` are inclusive**.
 
 ## 3. `CheckAndSetStat` — fully unchanged
 

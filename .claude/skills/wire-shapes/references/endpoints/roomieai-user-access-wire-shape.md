@@ -35,3 +35,18 @@ no-op — no validation.
 
 **How to apply:** contrast [roomieai-user-facts-wire-shape](roomieai-user-facts-wire-shape.md) — same service, **bare** response. Read
 the envelope off each state machine's awaiter; it is not consistent per service.
+
+## 2026 confirmation (build `20260323.14`)
+
+**Confirmed 2026-11-30, shape unchanged.** On 2026 the facade is
+`RecNet.BVIXCNIZYIX.NASOOMKVMEM(bool, ct)` = **`CheckAccessToRoomieAI`** `0x94424f0`, state machine
+`<CheckAccessToRoomieAI>d__49$$MoveNext` `0x94512e0`, route literal `'roomieai/user/access'`
+(`0xFD52A68`), svc **0 AI**. Return type resolves to **`IAHBKPCLGPS<RecNet.AI.RoomieEnergyDTO>`**
+(builder generic inst #2886, verified via `SetResult`) — the 2026 name for the same value-envelope
+`{Success, Error, error_id, Value}`. `Value` = **`RecNet.AI.RoomieEnergyDTO`** (typedef #46756), the
+SAME 3 keys (`MaxEnergyFromSubscriptions` long, `EnergyLeft` long, `OutputAudioEnabled` bool), none
+nullable, keys = property-name literals, no renames. **This is the exact DTO `PUT
+roomieai/session/spend` returns as its `Value`** — see
+[roomieai-session-spend](roomieai-session-spend-wire-shape.md), and the same consumer
+(`RoomieEnergyManagerSystem`) applies it. Empty/`{}`/non-200 → Malformed Response / RecNetWebException
+on 2026; serve the full envelope, and signal no-energy with `Success:true` + `EnergyLeft:0`.

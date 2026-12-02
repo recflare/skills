@@ -290,6 +290,17 @@ member names** — they are dispatched by integer, never by name. `grep` over
 `out/stringliteral.json` finds nothing; `py fieldfind.py ConsumableMappingRemoved` finds the enum.
 Any numerically-dispatched notification is invisible to that table.
 
+### `StorefrontBalance*` push frames (60/61/62) — server-tested & fixed, 2026-12-02
+
+⚠️ **Not to be confused with the consumable `DeltaCount` above.** `DeltaCount` on a *consume request*
+is a signed delta. But on the **`StorefrontBalanceAdd/Update/Purchase` push frames (60/61/62)**, the
+wire field **`Balance` is the ABSOLUTE resulting total**, not a delta — send the new running balance.
+The bucket key on the wire is **`Platform`** (the `[DataMember]` rename of `BalanceType`, same as the
+`BalanceResponseDTO` in [econ-roomoffer-create](econ-roomoffer-create-wire-shape.md)), and there is a
+single aggregate bucket **`ALL_PLATFORMS` = `-2`**. (This resolves the apparent contradiction with the
+"*not* absolute-valued" line earlier in this file, which is about consumable `DeltaCount`, a different
+field on a different frame.) Confirmed correct against a live server by the recflare server session.
+
 ### The chain, hop by hop
 
 1. Server pushes **type 71** with an `.APFHNDMEABH` payload.

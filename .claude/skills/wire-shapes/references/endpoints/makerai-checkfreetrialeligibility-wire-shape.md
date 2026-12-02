@@ -81,7 +81,7 @@ client between server-side attempts rather than re-triggering the UI**, same dis
 | `ITSULJHPPQX(bool, ct)` | `Task<AI.MakerAIBalancesDTO>` | **bare** |
 | `ODPRZBRSIVE(ct)` | `Task<AI.MakerAIFreeTrialConfigDTO>` | **bare** |
 | `NASOOMKVMEM(bool, ct)` | `Task<IAHBKPCLGPS<AI.RoomieEnergyDTO>>` | enveloped-with-value |
-| `GCFHKMCNUPU(Guid, long, long, decimal, byte, ct)` | `Task<IAHBKPCLGPS<AI.RoomieEnergyDTO>>` | enveloped-with-value |
+| `GCFHKMCNUPU(Guid, long, long, decimal, byte, ct)` | `Task<IAHBKPCLGPS<AI.RoomieEnergyDTO>>` | enveloped-with-value — **now derived: [roomieai-session-spend](roomieai-session-spend-wire-shape.md)** (`PUT roomieai/session/spend`) |
 
 `ODPRZBRSIVE -> MakerAIFreeTrialConfigDTO` is the obvious partner of this route and is **not
 derived** — expect it to be asked for next if the Maker AI free-trial UI is opened.

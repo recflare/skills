@@ -76,7 +76,7 @@ the generic raise-event sender `HVFCFCFDHNM.WDVHFRRPINS` `0x9A98E50` has `mov r9
 | 108 | `RR_StopBroadcast` | new 2026 | unconfirmed |
 | 109 | `RR_ScreenShareData` | new 2026 | unconfirmed |
 | 110 | `RR_BroadcastVoiceData` | new 2026 | unconfirmed |
-| 111 | `RR_BroadcastChatData` | new 2026 | unconfirmed |
+| 111 | `RR_BroadcastChatData` | c↔s proxied | derived — see [broadcast-chat-event-111-receive-2026](broadcast-chat-event-111-receive-2026.md); receiver IGNORES the transport sender actor, keys identity off payload `AccountId` |
 | 112 | `RR_GameServerDebug` | new 2026 | unconfirmed |
 
 The `dir` and `may send` columns are **inferred from the client-side gates listed below plus the

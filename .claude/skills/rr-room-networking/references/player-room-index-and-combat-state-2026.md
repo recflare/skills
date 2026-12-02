@@ -14,7 +14,8 @@
 > persistent state, not the trigger.
 
 Derived **2026-11-06** on `C:\games\recflare-2026`, build **20260323.14**, answering server-side
-request #16. All RVAs are 2026-specific. Builds on
+request #16; the `rrPnr` trigger list, the publish-on-change guard and the lowest-free-slot (NOT
+sorted-position) model added **2026-11-25** for request #21. All RVAs are 2026-specific. Builds on
 [synchronized-field-room-property-batching-2026](synchronized-field-room-property-batching-2026.md)
 (the op-102 machinery), [actor-number-and-view-id-limits-2026](actor-number-and-view-id-limits-2026.md)
 (the `actor ≤ 21,474` bound) and [rr-event-codes-and-rpc-dispatch](rr-event-codes-and-rpc-dispatch.md)
@@ -74,34 +75,76 @@ int                        UGPBFYITOQU                                     (inst
 
 | method | RVA | role |
 |---|---|---|
-| `Awake` | `0x9ACD870` | |
-| `OnJoinedRoom` | `0x9ACE0D0` | |
-| `OnLeftRoom` | `0x9ACE140` | |
-| `QKGDAAFMNXC` | `0x9ACE1F0` | player-properties-changed hook: reads `'rrPnr'` off the player, then `RefreshData` (`0x9ACE2A3`) |
-| `PYVWLWAETEU` / `VLRPTVXCOOC` | `0x9ACE1E0` | alias pair (shared RVA) |
-| `RefreshData` | `0x9ACE2E0` | `Enumerable.OrderBy(...).ToArray()` + `Array.IndexOf` → rebuilds `SortedPlayers` |
-| `AssignPlayerNumbers` | `0x9ACD720` | the free-slot allocator |
-| `ClearLocalPlayerNumber` | `0x9ACDC60` | removes `'rrPnr'` |
+| `Awake` | `0x9ACD870` | subscribes the 5 delegates below to `QOLRJJUHWXN`'s event fields |
+| `OnJoinedRoom` | `0x9ACE0D0` | **log only** — does NOT call `RefreshData` or assign |
+| `OnLeftRoom` | `0x9ACE140` | logs, then calls `ClearLocalPlayerNumber` (local player only) |
+| `PYVWLWAETEU` = `VLRPTVXCOOC` | `0x9ACE1E0` | player-added **and** player-removed — identical folded body `xor edx,edx; jmp RefreshData` |
+| `QKGDAAFMNXC` | `0x9ACE1F0` | player-properties-changed `(player, dict)` hook: keyed off `'rrPnr'`, then `RefreshData` (`0x9ACE2A3`) |
+| `RefreshData` | `0x9ACE2E0` | `OrderBy(actor).ToArray()` → `SortedPlayers`; `Array.IndexOf` = `localPlayerIndex`; then the inlined allocator + publish-on-change |
+| `AssignPlayerNumbers` | `0x9ACD720` | the free-slot allocator — **inlined into `RefreshData`**; the standalone has 0 callers for that reason |
+| `ClearLocalPlayerNumber` | `0x9ACDC60` | `ZXVAOWZZPYB` (local player) → `Dictionary.Remove('rrPnr')` from its props |
 
-`AssignPlayerNumbers(int capacity, IList players, int count)` is a textbook PUN `PlayerNumbering`
-allocator:
+### Trigger list and the "publish only on change" guard (resolved 2026-11-25, request #21)
+
+`Awake` wires 5 delegates to event fields on the dynamic-state holder
+**`RecRoom.Networking.QOLRJJUHWXN`** (reached as `PEJBWBFHLBI.singleton[+0x20][+0x10]`; the type has
+only a `.ctor`, so the events are **raised by the roster-maintenance layer that owns it**, not by
+`RRPlayerNumbering`):
+
+| field | handler | fires `RefreshData`? |
+|---|---|---|
+| `+0x68` `FADPNQKSXGR` (`Action`) | `OnJoinedRoom` | no — log only |
+| `+0x78` `XRJDFEIEHKJ` (`Action`) | `OnLeftRoom` | no — `ClearLocalPlayerNumber` |
+| `+0xb0` `GPXNHLRXCFL` (`Event<player>`) | `PYVWLWAETEU` (player-**added**) | **yes** |
+| `+0xc0` `SOVZNRKTCXL` (`Event<player>`) | `VLRPTVXCOOC` (player-**removed**) | **yes** |
+| `+0xc8` `CDDVZAJLUIZ` (`Event<player,dict>`) | `QKGDAAFMNXC` (props-changed) | **yes**, keyed on `'rrPnr'` |
+
+So add / remove / rrPnr-change all funnel into `RefreshData`. The publisher
+`ZEGGYZZBFYC$$WWVREBZMRZO` `0x9AD2E60` (reached through the setter delegate `HEOFSXZJLPI`
+`0x9AD1280` → `WWVREBZMRZO(player, number, 0)`) is **publish-on-change**:
 
 ```
-HashSet<int> used = new HashSet<int>(capacity);            ; 0x9ACD794
-int missing = 0;
-for (i = 0; i < count; i++) {                             ; 0x9ACD7C0
-    n = players[i].<vtable +0x18>();                      ; existing number
-    if (n < 0) missing++;                                 ; 0x9ACD7D2  js
-    else used.Add(n);                                     ; 0x9ACD7E9
+call ZIHHGCFQYDS              ; eax = player's CURRENT rrPnr          (0x9AD3029)
+cmp  eax, [computed]
+je   return                   ; UNCHANGED -> no publish               (0x9AD3032)
+... else write local cache [inst+0x20], build {"rrPnr":n},
+    publish via PEJBWBFHLBI$$QFVXWHFJUXY (0x9A91B20)                   ; op 103
+```
+
+gated by `PEJBWBFHLBI$$TRCOSNUMZGT` (IsConnectedAndReady) — it LogWarnings
+`'Setting invalid playerNumber: N for: P. Not IsConnectedAndReady.'` and bails otherwise. There is
+**no** "only assign if I have no number yet" guard and **no** cross-player duplicate check anywhere.
+
+### What `AssignPlayerNumbers` actually computes — a lowest-free-slot, NOT a sorted position
+
+Inlined body, from the raw disasm at `0x9ACD720` — args
+`(playerCount, localPlayerIndex, Func<int,int> getPlayerNumber, Action<int,int> setPlayerNumber)`:
+
+```
+used = {}; missing = 0;
+for (i = 0; i < localPlayerIndex; i++) {        ; 0x9ACD7C0  — ONLY players sorted BEFORE me
+    n = getPlayerNumber(i);                      ; their CURRENT published rrPnr (SortedPlayers[i] -> ZIHHGCFQYDS)
+    if (n < 0) missing++;                         ; 0x9ACD7D2
+    else used.Add(n);                             ; 0x9ACD7E9
 }
-for (j = 0; j < capacity && missing > 0; j++)             ; 0x9ACD810
-    if (!used.Contains(j)) { missing--; … }                ; 0x9ACD821
-    … assign at 0x9ACD84F (indirect call through [r13+0x18])
+for (j = 0; j < playerCount; j++) {              ; 0x9ACD810
+    if (used.Contains(j)) continue;               ; 0x9ACD821
+    if (missing == 0) { setPlayerNumber(localPlayerIndex, j); return; }   ; 0x9ACD825/0x9ACD84F
+    missing--;                                    ; reserve this free slot for an earlier unnumbered player
+}
 ```
 
-⚠️ **`callxref 0x9ACD720` finds 0 direct callers.** Either it is reached indirectly (delegate /
-interface) or it is dead and the live path is `RefreshData`'s sort + `IndexOf`. **Unresolved** — do
-not state which without further work.
+So **my number = the lowest free slot not taken by a lower-actor-number player** (reserving slots
+for lower-actor players who have not published yet). `setPlayerNumber` is called **only** for the
+local player. ⚠️ **It is NOT "my sorted position"** — a common wrong model. With Photon-monotonic ids
+the joiner always sorts last, so loop 1 sees every current member and the result is a dense unique
+number that even re-fills holes left by departures **without any leave-time renumbering**. The
+duplicate bug appears only with a **recycled low id** (Tachyon): the joiner sorts in the middle, loop
+1 misses the higher-id incumbents, and it grabs an already-used low slot. Fix = make every joiner's
+id exceed all current members' ids so it sorts last (confirmed sufficient for uniqueness; the extra
+"above everyone who ever left" condition is only needed if indices must stay contiguous `0..N-1` with
+no transient hole). Incumbents never need to republish under that fix: a higher-id join recomputes an
+incumbent to the *same* value, so the `cmp…je` suppresses it.
 
 The two `OrderBy` key lambdas in `RefreshData`:
 
@@ -345,8 +388,15 @@ alone, because it is a different number with its own allocator.
 
 ## Still open
 
-- `RRPlayerNumbering.AssignPlayerNumbers` `0x9ACD720` has **0 direct callers**; whether it is live
-  (reached indirectly) or dead is unresolved, and with it the exact capacity bound it iterates to.
+- The wire op that makes `QOLRJJUHWXN` RAISE its player-added (`+0xb0`) / player-removed (`+0xc0`)
+  events is not traced — the holder has only a `.ctor`, so the raise lives in the roster layer that
+  owns it. Moot for the `rrPnr` fix (see request #21: the joiner's own one-shot assignment is what
+  matters, and the server-side id ordering makes it correct), but unresolved for "what must the relay
+  send to force a mid-session recompute."
+- Race caveat (request #21): the allocator reads earlier players' *published* `rrPnr`; a joiner
+  computing before an earlier joiner has published counts it as `missing` (slots are still reserved,
+  so the math holds), but a true simultaneous double-join could transiently collide until op-103
+  props propagate. Untested.
 - The `LAST_DEATH_START_TIME` → `LAST_DEATH_ST` shortening routine is not located.
 - Whether the op-102 dispatcher catches the `KeyNotFoundException` (⇒ whether the session survives
   one unregistered key) is not established.
