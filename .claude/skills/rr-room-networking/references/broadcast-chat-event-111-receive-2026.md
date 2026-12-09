@@ -151,3 +151,117 @@ typed value (`3d …`) is read. It is the event's param/entry count, not chat da
 from the handlers (definitive). The top-gate (`+0x5e/+0x5f/+0x60`) being the live discriminator for
 the broadcaster-side drop is **inferred** from the field sources; confirm by capturing those three
 bytes on each client, or simply test symmetric mirroring + authorization live.
+
+---
+
+## 2026-12-07 follow-up — the SEND side, MessageType, and the "no system-chat" result
+
+Driven by new captures (two runs): a **non-broadcasting** member sends its chat line as **event 111
+only** (no RPC 80); a **broadcasting** member sends **both** `RpcChatMessage` (RPC 80) on its own view
+**and** 111. Server forwards 111 to the event's other instances; a listener's 111 in another instance
+never displays (speaker not spawned there).
+
+### Two independent send paths (`RecRoom.Players.PlayerChat`)
+
+Submit entry `LocalSendChatMessage(message, MessageType, canned?, playAudioForLocal, reactionMeta)`
+`0x1526b70` → `FRVETTZLTPF` `0x1525ce0` → coroutine `PJINAAMCFCG` `0x1526f10` → worker
+**`TRADAOZKQWQ` `0x1528600`**. Two sends exist and they are **separate**:
+
+1. **Local-instance send = RPC 80 `RpcChatMessage(string message, MessageType, RPCInfo)`** — receive
+   handler `PlayerChat$$RpcChatMessage` `0x1527fe0`, sent on the local player's **own view**. Normal
+   room chat. Requires the sender to be a **spawned view owner** (the receiver reads the speaker from
+   `RPCInfo.sender`). This is the gated local send inside `XLJUGMRFVJD` `0x1528ca0`
+   (→ `HNPNWPEGLKF` comms gate → `IsNullOrWhiteSpace` → the view `RPC(...)` send).
+2. **Cross-instance send = event 111** via **`BroadcastingManager$$JHUCTDAUVKQ(Emote, string,
+   Nullable<CannedChatConfigEnum>, MessageType)` `0x1096fb0`**, raised through
+   `PEJBWBFHLBI$$WDVHFRRPINS` `0x9a92820`. Its payload `AccountId`/`PlayerName` are built from
+   **`Player.LocalPlayer`** (`get_PlayerAccountId` + `get_PlayerName`) — always the local sender.
+
+**`JHUCTDAUVKQ`'s only gate is the multi-instance gate** (`[+0x5d]` IsConnected && `[+0x5e]`
+IsRoomChatBroadcastSupported && SqlByte(`SupportMultiInstanceRoomChat`) `[+0x5f]/[+0x60]`), **NOT
+`IsBroadcasting`** — so **both** broadcaster and listener raise 111 whenever the gate passes, matching
+the capture. ⚠️ **`JHUCTDAUVKQ` does NOT self-render** — it contains no local `ReceiveRoomChat`/
+`ReceiveBroadcastRoomChat` call, only the raise. So the sender does **not** show its own 111 line at
+send time; it depends on the **echo**.
+
+⚠️ **Not fully pinned:** the exact branch that **suppresses RPC 80 for a non-broadcasting member**.
+In `TRADAOZKQWQ` the worker gates both sub-sends on a bool read from two getters on `PlayerChat[+0x130]`
+(generic-shared, unnamed in `methods.pkl`), and `JHUCTDAUVKQ` is invoked through the broadcasting
+interface (`BroadcastingManager.TQVOJXVTDTU()` → `IYPGBWATDND`), so neither 111-send nor
+`ReceiveBroadcastRoomChat` has a rip-relative ref (`mxref` = 0 on both). The **role split is taken
+from the capture**, not read from the branch. The 111 half (gate-driven, both roles) **is** read
+directly from `JHUCTDAUVKQ`.
+
+**Consequence for the server (the actionable part):** because a listener sends **111 only** and does
+**not** self-render, its own line reaches **its own instance only if the server delivers 111 back to
+the sender's own instance** (to the others there, and to the sender too since there is no self-render
+and no local RPC 80). recflare forwarding 111 "to other instances only" therefore drops a listener's
+line **everywhere** — including its own room. Fix: route a 111 to **all instances of the event,
+including the originating one**, and make the speaker a **spawned Player** in each instance that
+should display it.
+
+### `RecRoom.Core.UI.RoomChat.MessageType` (typedef #16960) and the `HNPNWPEGLKF` gate
+
+Enum: **`Default 0, Canned 1, System 2, Reaction 3`**. `PlayerChat$$HNPNWPEGLKF(MessageType)`
+`0x1526160` switches and calls the **local** player's `OnlineRestrictions` (`[this+0xd0]`):
+`0 Default` → `ORLRJHORXFE 0x9d73320` / `ZUTOKEOINAI 0x9d74220`; `1 Canned` → branch `0x1526325`;
+`2 System` → `ZUTOKEOINAI`; `3 Reaction` → `BCINBKOHQUS 0x9d72a00`; **`>3` → returns true**. It is a
+**local comms-permission** gate, **speaker-independent** — the same result on the local player's
+PlayerChat regardless of who spoke. **No MessageType bypasses the `MQSSYPIEWDT` speaker lookup**;
+even `System (2)` is attributed to the resolved/`LocalPlayer`-fallback Player. There is **no
+system/announcement MessageType that renders from `PlayerName` with no Player object.**
+
+### Q4 re-pinned: the broadcast-receive methods do NOT drop the fallback
+
+`ReceiveBroadcastRoomChat(int playerId, string playerName, Emote, string message, MessageType)`
+`0x1527810` takes the name **as an argument**, runs `HNPNWPEGLKF` (local comms), builds the entry
+from the **payload** fields, and **always** calls `ReceiveRoomChat` `0x15279c0`, which runs
+`HNPNWPEGLKF` again plus the Canned/`IsNullOrEmpty`/`BIXSUILCOFQ` sub-filters and then reaches the
+**chat-buffer/log insert at `0x1527c9a` → `0x6abb7e0`** (generic chat-log-model add). This happens in
+**both** the resolved-speaker and the `LocalPlayer`-fallback cases. There is **no** payload-vs-owner
+AccountId/name compare, **no** "is-local → already shown" drop, **no** per-speaker rate limiter and
+**no** distance check in `PlayerChat` that drops the fallback; the `op_Inequality(owner, LocalPlayer)`
+at `0x1527aed` routes local-owner vs remote-owner but **both** reach the insert.
+
+➡️ So statically the fallback DOES insert "`<payloadName>: text`" into `LocalPlayer`'s PlayerChat
+buffer. Because the 3-instance test proves it never displays, the visible suppression is **downstream
+of `PlayerChat`**, in the chat-log feed / speech-bubble UI that consumes the per-Player buffers: it
+surfaces lines per **spawned remote Player** (bubbles attach to the speaker's avatar transform), so a
+line attributed to `LocalPlayer`'s PlayerChat that the local player did not actually send is not
+surfaced. That exact feed-aggregation line is generic/inlined past these tools. **The fallback WOULD
+render as "`<PlayerName>: text`" iff the speaker's accountId resolves to a spawned Player
+(`WOTYDRVUOHK` non-null) in the receiving instance** — i.e. the only display path is a spawned
+speaker; roster-only is still insufficient.
+
+### ⭐ Name/AccountId are SEPARATE — the "anchor spoof" (2026-12-07)
+
+The 111 payload resolves the speaker **by `AccountId` only** (`MQSSYPIEWDT`: `movd ecx,xmm1` =
+AccountId → `LFTZYTJFMLB`), but the displayed **`PlayerName` and `Message` are separate payload
+strings carried verbatim** into the chat line. `MQSSYPIEWDT` passes the payload's `PlayerName`/
+`Message` to `ReceiveBroadcastRoomChat`, which builds the entry with the **raw**
+`.VMMESFOUJNY..ctor(int playerId, string name, string message, Sprite, FontStyles, float, MessageType)`
+(#14133: `playerId`@0x10, `name`@0x18, `message`@0x20, `MessageType`@0x3c) — **not** the `Player`/
+`JNIVCIZIPSX` ctors, so **nothing re-derives the name from the resolved Player**. `VMMESFOUJNY.
+DVZTLZIVRCL(RecNet.Account)` (which would overwrite the name from an account lookup) has **0 refs** and
+is not in the receive path.
+
+➡️ **Consequence:** `AccountId` is only the *display gate + avatar/bubble anchor*; the *name text* is
+free. A 111 with **`AccountId` = any player spawned in the receiving instance** (e.g. the broadcaster)
+**+ `PlayerName` = the real author + `Message` = the real text** displays as "`<real author>: text`"
+in that instance. This is a usable **server-side workaround for the listener-invisibility bug**: the
+relay re-emits every cross-instance line as a 111 anchored to a universally-spawned player, instead of
+mirroring every listener into every instance. Caveats: (1) the speech **bubble pops over the anchor's
+avatar** (text triggers `HXPTZPKRMOZ` when `emote==-1 && message!=""`), not the author's — anchoring
+to a dedicated always-spawned system bot avoids a bubble over a real user; (2) tapping the name opens
+the **anchor's** profile (interactions use `playerId` = payload AccountId, not the name string);
+(3) the recipient's block/mute of the real author is **not** applied (`HNPNWPEGLKF` checks only the
+local viewer's OnlineRestrictions, speaker-independent). Read directly from the handlers — definitive.
+
+### Q5: there is no server-synthesisable "name: text" room-chat line
+
+The room chat log/buffer is fed by exactly two sources — **RPC 80 `RpcChatMessage`** (view owner) and
+**event 111 `ReceiveBroadcastRoomChat`** — both producing a Player attribution. No
+system-chat/announcement/`RpcShowNotification` path injects an arbitrary "name: text" into the room
+feed. "Room Announcement" / "system message" / Club-announcement strings are **separate notification
+UI** (toasts / Community Board), not the chat feed. The server (actor 0) **cannot** inject a chat-log
+line as a player without a spawned Player.

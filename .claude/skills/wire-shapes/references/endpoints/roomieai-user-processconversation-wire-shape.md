@@ -84,6 +84,52 @@ how these facts fold into Roomie's system instructions.
 returns the updated `RoomieUserFactsDTO`. The server may legitimately return the **same facts
 unchanged**, or an empty set, if nothing new was learned.
 
+## What the client does with the response (added 2026-12-02)
+
+Only caller: `RecRoom.AI.RoomieAI.RoomieAIMemory.TriggerUserKnowledgeUpdate`
+(`<…>d__54$$MoveNext` `0x14BD5D0`), run on a timer by `PeriodicUserKnowledgeUpdate` every
+`RoomieAI.UserKnowledgeUpdateInterval` (game config).
+
+- It builds the request from the live Roomie conversation: one `ConversationMessageDTO` per item of
+  kind 0 or 1, each carrying a single `Conversation` string (the DTO's only member). Nothing is sent
+  if the list is empty.
+- Of the response it reads **only `UserFacts.Count`** (`[dto+0x10]` → `cmp [list+0x18], 0` at
+  `0x14BDDDA`-`0x14BDDE7`). `UserFacts` is dereferenced unguarded, so **`null` NREs**. The fact
+  contents and `UserContext` of *this* response are never read.
+- `Count > 0` ⇒ call `UpdateUserKnowledgeSystemMessage` (`0x14BDE00`); `Count == 0` ⇒ nothing.
+
+`UpdateUserKnowledgeSystemMessage` (`<…>d__56$$MoveNext` `0x14C10E0`) then re-fetches through
+interface slot `0x28` of `RecNet.VHQGUMFBXCA` = `MEMDAXKZLFU(ct)` = **`GET roomieai/user/facts`**, and:
+
+- `UserFacts.Count > 0` and the list differs from the cached one ⇒ sets Roomie system message #5 to
+  `"Here is some summarized information that is known about the User, based on prior conversations:"`
+  + newline + **`UserContext`** (`[dto+0x18]`).
+- `UserFacts.Count == 0` ⇒ clears that system message.
+
+So the model only ever sees **`UserContext`**, gated on `UserFacts` being non-empty; the individual
+facts feed the settings UI (`RecRoom.AppUI.RoomieUserFactsViewModel`, with per-fact delete via
+`<DeleteUserFact>d__53`). A server with no fact extraction can answer
+`{"UserFacts":[],"UserContext":""}` forever at no cost beyond Roomie having no memory.
+
+## `Predicate` / `Object` / `Emotion` are free text (added 2026-12-02)
+
+No client code branches on a fact's values — there is no predicate or emotion vocabulary, enum or
+literal table. The only consumer of the per-fact fields is the settings row
+`RecRoom.AppUI.RoomieUserFactViewModel.UpdateDataItem` `0x975FFB0`:
+
+- Display string `UserFact` = 7-part `String.Concat` (`0x976036E`):
+  **`"@" + <local Username> + " " + Predicate + " <b>" + Object + "</b>"`**.
+  So `Predicate` must read as a verb phrase after the player's name (`likes`, `has a dog named`),
+  and `Object` is the bolded tail. The `<b>` is rich text, so tags inside either value would render.
+- `CreatedAt` → `"Saved on {0:d} at {1:h:mm tt}"` in local time; `IsCreatedAtValid` =
+  `CreatedAt != default(DateTime)` (`CompareTo` at `0x97606F4`).
+- `Emotion` is copied to a bound string property and nothing else; whether the prefab shows it is in
+  the asset, not the code.
+- Search (`RoomieQueryManager.ApplySearchQueryFilter` → `ShouldRemove` `0x96CE1A0`) is a
+  case-insensitive `Contains` over **`Predicate` and `Object` only**, calling `ToLowerInvariant` on
+  each unguarded — a `null` `Predicate`/`Object` NREs once the player types a search. Send `""`.
+- Sort is `RoomieUserFactSortType`: `CreatedAt_Descending 0`, `CreatedAt_Ascending 1`.
+
 ## Siblings on the AI service (svc 0)
 
 `roomieai/user/facts` (GET, reader — same response DTO), `roomieai/user/access`

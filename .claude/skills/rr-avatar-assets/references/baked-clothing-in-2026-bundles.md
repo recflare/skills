@@ -50,10 +50,24 @@ Wrist 15, Belt 10. These are the ones resolvable to an `AvatarItemDesc`, e.g. th
 `Baseball_Hat_*` family (Checkerboard, Holographic, NBA75, Destiny{Hunter,Titan,Warlock},
 MLM{Chupacabra,Mothman,Sasquatch}, …), `BasicBelt_Belt_*`, `Blazer_Shirt_CandyCane`, etc.
 
+## Name → desc extraction (validated 2026-12-08)
+
+The desc guid(s) are stored **immediately after the `_Combination` prefab name** in the decompressed
+block. Extraction that works for all 344 items (333 resolved, 11 desc-outside-window): for each
+`<Name>_Combination` match, search the **next ~600 bytes** for the first guid token, where a token is
+`(dashed|base64url)(,(dashed|base64url))?` — **dashed guid alternative FIRST** (else the 22-char
+base64url branch truncates a 36-char dashed guid to its first 22 chars, a silent wrong answer). The
+desc is a **pair `prefab,material`** (215 items; the material half is shared across a variant family —
+all five `80sSpandex_Shirt_*` share material `B-sIpWNOfEigMeQF-WVR1g`) or a **single guid** (118). Both
+spellings occur (base64url or dashed), as Rec Room keys the registry; `descresolve` takes either.
+Validated byte-exact vs the known-good `Mobster_Shirt_HerringBoneTan` (`531b4297-…,33ee376a-…`) and
+`PocketTee_Shirt_Reclympics` (`Ris_kNVcgU-EK4SoMckC2Q,74J7skzs9EaIq09bZArjiQ`). Only `_Combination`
+items carry a desc this way; other slots register as plain prefabs with no adjacent desc.
+
 ## Follow-ups from here
 
 - Name → desc → bundle for any one item: scan for the name, read the `_Combination` desc guids it
-  prints, then `descresolve`/`aacatalog` logic — but note [cross-build-port-and-2025-encrypted-serializedfiles](cross-build-port-and-2025-encrypted-serializedfiles.md):
+  prints (see extraction above), then `descresolve`/`aacatalog` logic — but note [cross-build-port-and-2025-encrypted-serializedfiles](cross-build-port-and-2025-encrypted-serializedfiles.md):
   on 2025+/2026 the registry serialized files are encrypted, so pair bundle names with the
   in-bundle desc guids rather than the resources.assets registry.
 - Package any of these as a CAI export with `caiexport.py` — the bundle already holds the garment;
